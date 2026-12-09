@@ -13,9 +13,13 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
-<title>走行管理 v8.5</title>
+<title>走行管理 v8.6</title>
 <!-- ============================================================
-     走行管理システム  Version 8.5  (2026-11-20)
+     走行管理システム  Version 8.6  (2026-12-09)
+     変更点(v8.6):
+       - 総務レポート（アルコールチェック記録簿）: 走行距離0kmの記録（未走行の日）を出さない
+       - 画面の表は車両番号を外し、運転者の横に行先・乗車時間・降車時間を表示（印刷/PDFは車両番号あり、CSVは車両番号なし）
+       - アルコールチェック欄は折りたたみ（ボタンで開閉）。印刷は開閉の状態に合わせる
      変更点(v8.5):
        - 到着時の乗車後アルコールチェックに出発時（乗車前）の検知器・酒気帯び・確認方法・確認者を引き継ぐ
        - 出発・到着画面を開くと測定値の標準値を0.00にする
@@ -385,7 +389,7 @@ datalist option{font-size:16px;}
 <div id="app" style="display:none;height:100vh;flex-direction:column;">
   <div class="app-header">
     <span class="logo">🚗</span>
-    <h1>走行管理 <span style="font-size:10px;font-weight:400;color:var(--text3);vertical-align:middle">v8.5</span></h1>
+    <h1>走行管理 <span style="font-size:10px;font-weight:400;color:var(--text3);vertical-align:middle">v8.6</span></h1>
     <span class="user" id="user-display"></span>
     <button id="install-btn-header" onclick="promptInstall()" style="display:none;padding:6px 12px;background:var(--accent);border:none;border-radius:8px;color:#fff;font-size:12px;font-weight:700;cursor:pointer;margin-right:6px;">📲 インストール</button>
     <button class="sign-out-btn" onclick="signOut()">ログアウト</button>
@@ -2031,45 +2035,64 @@ function alcIssues(l){
   if(n)notes.unshift('未記入 '+n+'か所');
   return {miss,notes,arrived,bad:notes.length>0};
 }
+// 未走行の記録（到着済みで走行距離が0km。旧まとめ入力で作られた空の日など）はレポートに出さない
+function isNoDrive(l){
+  const arrived=!ALC_EMPTY(l.arrDate)||l.arrOdo!=null;
+  if(!arrived)return false;
+  const d=l.dist!=null?Number(l.dist):(l.depOdo!=null&&l.arrOdo!=null?Number(l.arrOdo)-Number(l.depOdo):0);
+  return !(d>0);
+}
+// 画面のアルコールチェック欄（折りたたみ）。初期は閉じる
+let alcShow=false;
+function toggleAlcCols(){
+  alcShow=!alcShow;
+  document.querySelectorAll('#alc-area .alc-tbl').forEach(t=>t.classList.toggle('hide-alc',!alcShow));
+  const b=document.getElementById('alc-toggle');
+  if(b)b.textContent=alcShow?'▼ アルコールチェックを隠す':'▶ アルコールチェックを表示';
+}
 function getAlcLogData(){
   const month=getRepMonth('alc');
   const driver=document.getElementById('rep-alc-driver')?.value||'';
-  let logs=cache.logs.filter(l=>!l.deleted&&l.depDate&&l.depDate.startsWith(month));
+  let logs=cache.logs.filter(l=>!l.deleted&&l.depDate&&l.depDate.startsWith(month)&&!isNoDrive(l));
   if(driver)logs=logs.filter(l=>l.driver===driver);
   logs.sort((a,b)=>(a.depDate||'').localeCompare(b.depDate||'')||(a.depTime||'').localeCompare(b.depTime||''));
   return {month,driver,logs:logs.map(l=>({l,iss:alcIssues(l)}))};
 }
-function buildAlcTable(rows,forPrint){
+// 列: 日付・運転者・(印刷のみ 車両番号)・行先・乗車時間・降車時間・(乗車前/乗車後アルコール 各6列)・指示事項・その他
+// showAlc=false のときはアルコール列を隠す（.alc-c を hide-alc で非表示。画面では切替ボタンで開閉）
+function buildAlcTable(rows,forPrint,showAlc){
   const DOW=['日','月','火','水','木','金','土'];
   const MISS='<span class="am">未記入</span>';
   const cell=(l,iss,key,val)=>iss.miss[key]?MISS:val;
   const side=(l,iss,p,on)=>{
-    if(!on)return `<td colspan="6" class="na">${(l.depDate||'')<todayStr()?'<span class="am">到着未入力</span>':'運行中'}</td>`;
+    if(!on)return `<td colspan="6" class="na alc-c">${(l.depDate||'')<todayStr()?'<span class="am">到着未入力</span>':'運行中'}</td>`;
     const r=l['alc'+p+'r'],k=l['alc'+p+'k'];
-    return `<td class="mono">${cell(l,iss,p+'t',esc(l['alc'+p+'t']||''))}</td>
-      <td class="s">${cell(l,iss,p+'m',esc(l['alc'+p+'m']||''))}</td>
-      <td>${cell(l,iss,p+'d',esc(l['alc'+p+'d']||''))}</td>
-      <td class="mono">${iss.miss[p+'r']?MISS:(ALC_EMPTY(r)?'−':Number(r).toFixed(2))}</td>
-      <td>${iss.miss[p+'k']?MISS:(k==='あり'?'<b style="color:#dc2626">あり</b>':esc(k))}</td>
-      <td>${cell(l,iss,p+'c',esc(l['alc'+p+'c']||''))}</td>`;
+    return `<td class="mono alc-c">${cell(l,iss,p+'t',esc(l['alc'+p+'t']||''))}</td>
+      <td class="s alc-c">${cell(l,iss,p+'m',esc(l['alc'+p+'m']||''))}</td>
+      <td class="alc-c">${cell(l,iss,p+'d',esc(l['alc'+p+'d']||''))}</td>
+      <td class="mono alc-c">${iss.miss[p+'r']?MISS:(ALC_EMPTY(r)?'−':Number(r).toFixed(2))}</td>
+      <td class="alc-c">${iss.miss[p+'k']?MISS:(k==='あり'?'<b style="color:#dc2626">あり</b>':esc(k))}</td>
+      <td class="alc-c">${cell(l,iss,p+'c',esc(l['alc'+p+'c']||''))}</td>`;
   };
   const body=rows.map(({l,iss})=>{
     const d=new Date(l.depDate+'T00:00:00'),dw=d.getDay();
     const other=[l.privDist>0?'私用 '+fmtNum(l.privDist)+'km':'',l.privMemo||'',l.memo||''].filter(Boolean).map(esc).join(' / ');
+    const arrT=iss.arrived?esc(l.arrTime||''):((l.depDate||'')<todayStr()?'<span class="am">到着未入力</span>':'運行中');
     return `<tr class="${iss.bad?'bad':''}">
       <td class="mono">${l.depDate.slice(5).replace('-','/')}<span style="${dw===0?'color:#dc2626':dw===6?'color:#2563c8':''}">(${DOW[dw]})</span></td>
-      <td>${esc(l.driver||'')}</td><td>${esc(l.vehicle||'')}</td>
+      <td>${esc(l.driver||'')}</td>${forPrint?`<td>${esc(l.vehicle||'')}</td>`:''}<td class="l">${esc(l.dest||'')}</td>
+      <td class="mono">${esc(l.depTime||'')}</td><td class="mono">${arrT}</td>
       ${side(l,iss,'B',true)}${side(l,iss,'A',iss.arrived)}
       <td class="blank"></td>
       <td class="l s">${other}</td>
     </tr>`;
   }).join('');
-  const h6='<th>時刻</th><th>確認方法</th><th>検知器</th><th>測定値<br>mg/L</th><th>酒気<br>帯び</th><th>確認者</th>';
-  return `<table class="alc-tbl">
-    <thead><tr><th rowspan="2">日付</th><th rowspan="2">運転者</th><th rowspan="2">車両番号</th>
-      <th colspan="6" class="g">乗車前（運転前）</th><th colspan="6" class="g">乗車後（運転後）</th>
+  const h6='<th class="alc-c">時刻</th><th class="alc-c">確認方法</th><th class="alc-c">検知器</th><th class="alc-c">測定値<br>mg/L</th><th class="alc-c">酒気<br>帯び</th><th class="alc-c">確認者</th>';
+  return `<table class="alc-tbl${showAlc?'':' hide-alc'}">
+    <thead><tr><th rowspan="2">日付</th><th rowspan="2">運転者</th>${forPrint?'<th rowspan="2">車両番号</th>':''}<th rowspan="2">行先</th><th rowspan="2">乗車<br>時間</th><th rowspan="2">降車<br>時間</th>
+      <th colspan="6" class="g alc-c">乗車前アルコールチェック</th><th colspan="6" class="g alc-c">乗車後アルコールチェック</th>
       <th rowspan="2" style="min-width:70px">指示事項</th><th rowspan="2">その他</th></tr>
-      <tr>${h6}${h6}</tr></thead>
+      <tr class="alc-c">${h6}${h6}</tr></thead>
     <tbody>${body}</tbody></table>`;
 }
 const ALC_TBL_CSS=`.alc-tbl{width:100%;border-collapse:collapse;font-size:11px;white-space:nowrap}
@@ -2080,7 +2103,8 @@ const ALC_TBL_CSS=`.alc-tbl{width:100%;border-collapse:collapse;font-size:11px;w
 .alc-tbl td.na{color:#6b7280;background:#f3f4f6}
 .alc-tbl tr.bad td{background:#fef2f2}
 .alc-tbl .am{color:#dc2626;font-weight:700}
-.alc-tbl .mono{font-family:monospace}`;
+.alc-tbl .mono{font-family:monospace}
+.alc-tbl.hide-alc .alc-c{display:none}`;
 function genAlcLog(){
   const {month,driver,logs}=getAlcLogData();
   const area=document.getElementById('alc-area');
@@ -2093,7 +2117,8 @@ function genAlcLog(){
   area.innerHTML=`<style>${ALC_TBL_CSS}</style><div class="card">
     <div class="card-title">${ym} アルコールチェック記録簿（${esc(driver||'全員')}）</div>
     <div style="font-size:12px;color:var(--text2);margin-bottom:10px">記録 ${logs.length}件 ／ ${badN?`<span style="color:#dc2626;font-weight:700">要確認 ${badN}件</span>`:'記入漏れなし ✓'}${drunkN?` ／ <span style="color:#dc2626;font-weight:700">酒気帯びあり ${drunkN}件</span>`:''}</div>
-    ${rows.length?`<div class="table-wrap">${buildAlcTable(rows,false)}</div>
+    ${rows.length?`<button id="alc-toggle" class="seg-btn" style="margin-bottom:8px;padding:8px 14px;border:1px solid var(--border,#d1d5db);border-radius:8px" onclick="toggleAlcCols()">${alcShow?'▼ アルコールチェックを隠す':'▶ アルコールチェックを表示'}</button>
+    <div class="table-wrap">${buildAlcTable(rows,false,alcShow)}</div>
     <div style="font-size:11px;color:var(--text3);margin-top:8px">※赤い行は記入漏れ・要確認。修正は各自の「走行記録」タブの編集から行えます。</div>`
     :`<div style="color:var(--text2);font-size:13px">${logs.length?'記入漏れ・要確認の記録はありません 🎉':'この月の記録はありません。'}</div>`}
   </div>`;
@@ -2121,8 +2146,8 @@ function printAlcLog(){
   <div class="hd"><div><h1>アルコールチェック記録簿</h1>
   <p>サン電設工業株式会社　／　対象: ${ym}　${esc(driver||'全員')}　／　記録 ${logs.length}件${badN?'　／　未記入・要確認 '+badN+'件':''}　／　出力日: ${todayStr()}</p></div>
   <div class="stamp"><div><span>安全運転管理者</span><i></i></div><div><span>確認者</span><i></i></div></div></div>
-  ${buildAlcTable(logs,true)}
-  <div class="ft">記録項目：確認者名・運転者・車両番号・確認日時・確認方法（対面でない場合はその方法）・酒気帯びの有無・指示事項・その他必要な事項（道路交通法施行規則 第9条の10）。記録は1年間保存してください。<br>「未記入」は入力がない欄です。「到着未入力」は乗車後の記録がない運行です。</div>
+  ${buildAlcTable(logs,true,alcShow)}
+  <div class="ft">記録項目：確認者名・運転者・車両番号・確認日時・確認方法（対面でない場合はその方法）・酒気帯びの有無・指示事項・その他必要な事項（道路交通法施行規則 第9条の10）。記録は1年間保存してください。<br>走行距離0kmの記録（未走行の日）は載せていません。「未記入」は入力がない欄です。「到着未入力」は乗車後の記録がない運行です。</div>
   <div class="noprint" style="text-align:center;margin-top:14px"><button onclick="window.print()" style="padding:10px 20px;font-size:14px;background:#2563c8;color:#fff;border:none;border-radius:8px;cursor:pointer">🖨 印刷 / PDFで保存</button></div>
   <script>setTimeout(()=>window.print(),600);<\/script>
   </body></html>`);
@@ -2134,12 +2159,12 @@ function exportAlcCSV(){
   if(logs.length===0){showToast(month+' の記録がありません','error');return;}
   const q=x=>'"'+String(x==null?'':x).replace(/"/g,'""')+'"';
   const side=p=>['時刻','確認方法','検知器使用','測定値mgL','酒気帯び','確認者'].map(h=>(p==='B'?'乗車前_':'乗車後_')+h);
-  const head=['日付','曜日','運転者','車両番号',...side('B'),...side('A'),'指示事項','私用距離km','私用メモ','備考','要確認'];
+  const head=['日付','曜日','運転者','行先','乗車時間','降車時間',...side('B'),...side('A'),'指示事項','私用距離km','私用メモ','備考','要確認'];
   const DOW=['日','月','火','水','木','金','土'];
   const vals=(l,p)=>[l['alc'+p+'t'],l['alc'+p+'m'],l['alc'+p+'d'],l['alc'+p+'r']??'',l['alc'+p+'k'],l['alc'+p+'c']];
   const lines=[head.map(q).join(',')];
   logs.forEach(({l,iss})=>{
-    lines.push([l.depDate,DOW[new Date(l.depDate+'T00:00:00').getDay()],l.driver,l.vehicle,...vals(l,'B'),...(iss.arrived?vals(l,'A'):['','','','','','']),
+    lines.push([l.depDate,DOW[new Date(l.depDate+'T00:00:00').getDay()],l.driver,l.dest,l.depTime,iss.arrived?l.arrTime:'',...vals(l,'B'),...(iss.arrived?vals(l,'A'):['','','','','','']),
       '',l.privDist??'',l.privMemo,l.memo,iss.notes.join(' / ')].map(q).join(','));
   });
   const blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
