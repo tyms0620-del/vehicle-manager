@@ -13,9 +13,13 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
-<title>走行管理 v8.6</title>
+<title>走行管理 v8.7</title>
 <!-- ============================================================
-     走行管理システム  Version 8.6  (2026-12-09)
+     走行管理システム  Version 8.7  (2026-12-11)
+     変更点(v8.7):
+       - 車両のナンバーを変更すると、過去の走行・給油記録のナンバーも新しいナンバーに書き換え（同じ車両として扱う）
+       - 車両の編集に「以前のナンバーの記録をこの車両にまとめる」欄を追加（登録に無いナンバーの記録を選んでまとめる）
+       - 他の車両と同じナンバーには変更できないように
      変更点(v8.6):
        - 総務レポート（アルコールチェック記録簿）: 走行距離0kmの記録（未走行の日）を出さない
        - 画面の表は車両番号を外し、運転者の横に行先・乗車時間・降車時間を表示（印刷/PDFは車両番号あり、CSVは車両番号なし）
@@ -389,7 +393,7 @@ datalist option{font-size:16px;}
 <div id="app" style="display:none;height:100vh;flex-direction:column;">
   <div class="app-header">
     <span class="logo">🚗</span>
-    <h1>走行管理 <span style="font-size:10px;font-weight:400;color:var(--text3);vertical-align:middle">v8.6</span></h1>
+    <h1>走行管理 <span style="font-size:10px;font-weight:400;color:var(--text3);vertical-align:middle">v8.7</span></h1>
     <span class="user" id="user-display"></span>
     <button id="install-btn-header" onclick="promptInstall()" style="display:none;padding:6px 12px;background:var(--accent);border:none;border-radius:8px;color:#fff;font-size:12px;font-weight:700;cursor:pointer;margin-right:6px;">📲 インストール</button>
     <button class="sign-out-btn" onclick="signOut()">ログアウト</button>
@@ -857,6 +861,7 @@ datalist option{font-size:16px;}
     <div class="field"><label>運転者</label><input type="text" id="edit-v-driver"></div>
     <div class="field"><label>部署</label><input type="text" id="edit-v-dept"></div>
     <div class="field"><label>目標燃費 (km/L)</label><input type="number" id="edit-v-target" step="0.1" min="0"></div>
+    <div id="edit-v-merge"></div>
     <div style="display:flex;gap:10px">
       <button class="submit-btn" style="background:var(--text3);flex:.4" onclick="closeModal('edit-vehicle')">キャンセル</button>
       <button class="submit-btn" style="flex:.6" onclick="saveVehicleEdit()">保存</button>
@@ -3092,7 +3097,21 @@ function editVehicle(id){
   document.getElementById('edit-v-driver').value=v.driver||'';
   document.getElementById('edit-v-dept').value=v.dept||'';
   document.getElementById('edit-v-target').value=v.target!=null?v.target:'';
+  // 登録車両に無いナンバーの記録（以前にナンバーを変更した車両の古い記録など）を、この車両にまとめられるようにする
+  const orphans=orphanPlates();
+  document.getElementById('edit-v-merge').innerHTML=orphans.length?`<div class="field"><label>以前のナンバーの記録をこの車両にまとめる</label>
+    <div style="font-size:11px;color:var(--text3);margin-bottom:6px">登録車両に無いナンバーの記録です。この車両の以前のナンバーなら、チェックして保存すると記録のナンバーをこの車両のナンバーに書き換えます。</div>
+    ${orphans.map(o=>`<label style="display:flex;align-items:center;gap:8px;font-size:13px;padding:4px 0;cursor:pointer"><input type="checkbox" class="edit-v-merge-cb" value="${esc(o.plate)}" style="width:18px;height:18px"> ${esc(o.plate)} <span style="color:var(--text3);font-size:11px">（走行 ${o.logs}件・給油 ${o.fuels}件）</span></label>`).join('')}</div>`:'';
   document.getElementById('modal-edit-vehicle').classList.add('open');
+}
+// 登録車両に無いナンバーで残っている記録の一覧
+function orphanPlates(){
+  const reg=new Set(cache.vehicles.map(v=>v.plate));
+  const m={};
+  const add=(pl,k)=>{if(!pl||reg.has(pl))return;(m[pl]=m[pl]||{plate:pl,logs:0,fuels:0})[k]++;};
+  cache.logs.forEach(l=>{if(!l.deleted)add(l.vehicle,'logs');});
+  cache.fuels.forEach(f=>{if(!f.deleted)add(f.vehicle,'fuels');});
+  return Object.values(m).sort((a,b)=>a.plate.localeCompare(b.plate));
 }
 async function saveVehicleEdit(){
   const id=document.getElementById('edit-v-id').value;
@@ -3104,12 +3123,29 @@ async function saveVehicleEdit(){
     target:parseFloat(document.getElementById('edit-v-target').value)||null,
   };
   if(!patch.plate||!patch.name){showToast('ナンバーと車名は必須です','error');return;}
+  const veh=cache.vehicles.find(v=>v.id===id);
+  if(cache.vehicles.some(v=>v.id!==id&&v.plate===patch.plate)){showToast('そのナンバーは別の車両で登録済みです','error');return;}
+  // ナンバーを変えたとき・以前のナンバーをまとめるときは、走行・給油記録のナンバーも書き換えて同じ車両として扱う
+  const from=new Set([...document.querySelectorAll('.edit-v-merge-cb:checked')].map(c=>c.value));
+  if(veh&&veh.plate&&veh.plate!==patch.plate)from.add(veh.plate);
+  from.delete(patch.plate);
+  const recs=[...cache.logs.map(r=>['log',r]),...cache.fuels.map(r=>['fuel',r])].filter(([,r])=>from.has(r.vehicle));
+  if(recs.length&&!confirm(`走行・給油の記録 ${recs.length}件のナンバーを「${patch.plate}」に書き換えます。
+（${[...from].join('、')} → ${patch.plate}）
+よろしいですか？`))return;
   showLoading();
+  let fail=0;
   try{
     await spUpdate('vehicle',id,patch);
-    Object.assign(cache.vehicles.find(v=>v.id===id),patch);
+    Object.assign(veh,patch);
+    for(const [k,r] of recs){
+      try{await spUpdate(k,r.id,{vehicle:patch.plate});r.vehicle=patch.plate;}
+      catch(e){console.error('plate update error:',e);fail++;}
+    }
+    if(from.has(getSaved('lastVehicle')))setSaved('lastVehicle',patch.plate);
     closeModal('edit-vehicle');render();
-    showToast('変更を保存しました ✓','success');
+    if(fail)showToast(`保存しましたが、記録${fail}件のナンバーを書き換えられませんでした。もう一度編集画面から保存してください`,'error');
+    else showToast(recs.length?`変更を保存しました（記録 ${recs.length}件のナンバーも更新） ✓`:'変更を保存しました ✓','success');
   }catch(e){showToast('保存失敗: '+e.message,'error');}
   finally{hideLoading();}
 }
