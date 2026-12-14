@@ -13,9 +13,14 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
-<title>走行管理 v8.8</title>
+<title>走行管理 v8.9</title>
 <!-- ============================================================
-     走行管理システム  Version 8.8  (2026-12-14)
+     走行管理システム  Version 8.9  (2026-12-14)
+     変更点(v8.9):
+       - 車両に「開始時の走行距離」を追加（給油・走行記録が無い月の前の最終走行距離として使う）。要: 車両マスタに startOdo 列（数値）
+       - 給油の登録・編集時に、同じ日・同じメーター値/給油量の記録があれば二重登録の確認、燃費が30km/ℓ超・前回の2倍以上なら入力漏れの確認
+       - 燃費管理表: 同じメーター値で給油量も同じ行は重複として総給油量から除外、給油量が違う行は分けて給油として前の行と合算。要確認の燃費は赤字
+       - 燃費統計表: 列見出しにナンバー、要確認の月を赤字、算出方法の説明と参考の加重平均（総走行距離÷総給油量）を追加
      変更点(v8.8):
        - 総務のレポート画面に「登録に無いナンバーの記録」欄を追加。車両を選んで「まとめる」と記録のナンバーを書き換え、燃費統計表などで1台にまとまる
        - ナンバー書き換え処理を共通化（車両編集とレポート画面で同じ処理）
@@ -396,7 +401,7 @@ datalist option{font-size:16px;}
 <div id="app" style="display:none;height:100vh;flex-direction:column;">
   <div class="app-header">
     <span class="logo">🚗</span>
-    <h1>走行管理 <span style="font-size:10px;font-weight:400;color:var(--text3);vertical-align:middle">v8.8</span></h1>
+    <h1>走行管理 <span style="font-size:10px;font-weight:400;color:var(--text3);vertical-align:middle">v8.9</span></h1>
     <span class="user" id="user-display"></span>
     <button id="install-btn-header" onclick="promptInstall()" style="display:none;padding:6px 12px;background:var(--accent);border:none;border-radius:8px;color:#fff;font-size:12px;font-weight:700;cursor:pointer;margin-right:6px;">📲 インストール</button>
     <button class="sign-out-btn" onclick="signOut()">ログアウト</button>
@@ -550,6 +555,7 @@ datalist option{font-size:16px;}
         <div class="field"><label>運転者</label><input type="text" id="v-driver" placeholder="例: 山端 晋輔"></div>
         <div class="field"><label>部署</label><input type="text" id="v-dept" placeholder="例: 営業部"></div>
         <div class="field"><label>目標燃費 (km/L)</label><input type="number" id="v-target" placeholder="例: 12.0" step="0.1" min="0"></div>
+        <div class="field"><label>開始時の走行距離 (km)</label><input type="number" id="v-startodo" placeholder="例: 831（納車時・記録を始めたときのメーター）" step="1" min="0"><div style="font-size:11px;color:var(--text3);margin-top:4px">最初の給油の走行距離・燃費を出すのに使います（任意）</div></div>
         <button class="submit-btn" id="v-submit" onclick="addVehicle()">＋ 車両を追加</button>
       </div>
       <div class="card">
@@ -865,6 +871,7 @@ datalist option{font-size:16px;}
     <div class="field"><label>運転者</label><input type="text" id="edit-v-driver"></div>
     <div class="field"><label>部署</label><input type="text" id="edit-v-dept"></div>
     <div class="field"><label>目標燃費 (km/L)</label><input type="number" id="edit-v-target" step="0.1" min="0"></div>
+    <div class="field"><label>開始時の走行距離 (km)</label><input type="number" id="edit-v-startodo" step="1" min="0" placeholder="納車時・記録を始めたときのメーター"><div style="font-size:11px;color:var(--text3);margin-top:4px">最初の給油の走行距離・燃費を出すのに使います（任意）</div></div>
     <div id="edit-v-merge"></div>
     <div style="display:flex;gap:10px">
       <button class="submit-btn" style="background:var(--text3);flex:.4" onclick="closeModal('edit-vehicle')">キャンセル</button>
@@ -1077,6 +1084,7 @@ function convertFromSP(k,f){
     return {plate:f.plate||'',name:f.name||'',dept:f.dept||'',
       driver:f.driver||'',
       target:f.target!=null?Number(f.target):null,
+      startOdo:f.startOdo!=null&&f.startOdo!==''?Number(f.startOdo):null,
       owner:f.owner||'',registeredBy:f.registeredBy||''};
   }
 }
@@ -1135,6 +1143,7 @@ function convertToSP(k,rec){
     if(rec.target!=null)f.target=rec.target;
     if(rec.owner!=null)f.owner=rec.owner;
     if(rec.registeredBy!=null)f.registeredBy=rec.registeredBy;
+    if(rec.startOdo!=null)f.startOdo=rec.startOdo; // 開始時の走行距離（SharePointに startOdo 列が必要）
     // 車両マスタには deleted 列が無い（削除は完全削除）。deletedは送らない。
     return f;
   }
@@ -1204,7 +1213,7 @@ function patchToSP(k,patch){
          'alcBt','alcBd','alcBr','alcBk','alcBc','alcBm','alcAt','alcAd','alcAr','alcAk','alcAc','alcAm',
          'privDist','privMemo','memo','deleted'],
     fuel:['date','vehicle','liters','odo','driver','owner','receiptId','deleted'],
-    vehicle:['plate','name','dept','driver','target','owner','registeredBy']
+    vehicle:['plate','name','dept','driver','target','startOdo','owner','registeredBy']
   }[k]||[];
   for(const key of Object.keys(patch)){
     if(key==='id')continue;
@@ -1884,6 +1893,27 @@ async function quickArrival(logId){
 // ===================================================
 // SAVE FUEL
 // ===================================================
+// 給油の登録・編集前のチェック。問題があれば確認文を返す（無ければ ''）
+//  ・同じ車両・同じ日に、同じメーター値か同じ給油量の記録がある → 二重登録の可能性
+//  ・前回給油からの燃費が30km/ℓ超、または前回の燃費の2倍以上 → 入力漏れ・入力ミスの可能性
+const FUEL_EFF_MAX=30;
+function fuelCheckMsg(e,selfId){
+  const msgs=[];
+  const same=cache.fuels.filter(f=>!f.deleted&&f.id!==selfId&&f.vehicle===e.vehicle&&f.date===e.date&&
+    ((e.odo!=null&&Number(f.odo)===Number(e.odo))||(e.liters!=null&&Number(f.liters)===Number(e.liters))));
+  if(same.length)msgs.push(`・同じ日（${e.date}）に同じ${same.some(f=>e.odo!=null&&Number(f.odo)===Number(e.odo))?'メーター値':'給油量'}の給油記録がすでにあります（二重登録の可能性）\n　※2回に分けて給油した場合はそのまま保存してください（合算して燃費を出します）`);
+  if(e.odo!=null&&e.liters>0){
+    const prev=cache.fuels.filter(f=>!f.deleted&&f.id!==selfId&&f.vehicle===e.vehicle&&f.odo&&f.date&&
+      (f.date<e.date||(f.date===e.date&&Number(f.odo)<Number(e.odo)))).sort((a,b)=>a.date.localeCompare(b.date)||(a.odo-b.odo));
+    const p1=prev[prev.length-1],p0=prev[prev.length-2];
+    if(p1&&Number(e.odo)>Number(p1.odo)){
+      const eff=(e.odo-p1.odo)/e.liters;
+      const pe=(p0&&p1.liters>0&&Number(p1.odo)>Number(p0.odo))?(p1.odo-p0.odo)/p1.liters:null;
+      if(eff>FUEL_EFF_MAX||(pe&&eff>=pe*2))msgs.push(`・燃費が ${eff.toFixed(1)}km/ℓ になります（前回給油 ${p1.date} ${Number(p1.odo).toLocaleString()}km から ${(e.odo-p1.odo).toLocaleString()}km${pe?'、前回の燃費 '+pe.toFixed(1)+'km/ℓ':''}）。間の給油の入力漏れ、メーター値・給油量の入力ミスがないか確認してください`);
+    }
+  }
+  return msgs.length?msgs.join('\n')+'\n\nこのまま保存しますか？':'';
+}
 async function saveFuel(){
   const date=document.getElementById('fuel-date').value;
   const vehicle=document.getElementById('fuel-veh').value;
@@ -1892,6 +1922,8 @@ async function saveFuel(){
   if(!date||!vehicle){showToast('日付と車両は必須です','error');return;}
   if(saveFuel.busy)return; // 連打で二重登録されないように
   const entry={id:uid(),date,vehicle,liters,odo,driver:getMyDriverName(),owner:getMyOwner()};
+  const chk=fuelCheckMsg(entry);
+  if(chk&&!confirm(chk))return;
   const btn=document.getElementById('fuel-submit');btn.disabled=true;
   saveFuel.busy=true;
   showLoading('給油を記録中...');
@@ -1931,17 +1963,21 @@ async function addVehicle(){
   const driver=document.getElementById('v-driver').value.trim();
   const dept=document.getElementById('v-dept').value.trim();
   const target=parseFloat(document.getElementById('v-target').value)||null;
+  const so=document.getElementById('v-startodo').value;
+  const startOdo=so!==''&&!isNaN(parseFloat(so))?parseFloat(so):null;
   if(!plate||!name){showToast('ナンバーと車名は必須です','error');return;}
   // 車両は全員共有。ownerは「登録者の記録」として保存(表示フィルタには使わない)
-  const entry={id:uid(),plate,name,driver,dept,target,owner:getMyOwner(),registeredBy:getMyDriverName()};
+  const entry={id:uid(),plate,name,driver,dept,target,startOdo,owner:getMyOwner(),registeredBy:getMyDriverName()};
   const btn=document.getElementById('v-submit');btn.disabled=true;
   showLoading('登録中...');
   try{
-    await appendItem('vehicle',entry);
+    const r=await appendItem('vehicle',entry);
+    let soMsg='';
+    if(entry.startOdo!=null&&!(r&&r.fields&&r.fields.startOdo!=null)){entry.startOdo=null;soMsg='（開始時の走行距離は保存できませんでした。SharePointの車両マスタに startOdo 列（数値）を追加してください）';}
     cache.vehicles.push(entry);
     render();
-    showToast('車両を登録しました ✓','success');
-    ['v-plate','v-name','v-driver','v-dept','v-target'].forEach(id=>document.getElementById(id).value='');
+    showToast('車両を登録しました ✓'+soMsg,soMsg?'error':'success');
+    ['v-plate','v-name','v-driver','v-dept','v-target','v-startodo'].forEach(id=>document.getElementById(id).value='');
   }catch(e){showToast('登録失敗: '+e.message,'error');}
   finally{btn.disabled=false;hideLoading();}
 }
@@ -2250,19 +2286,42 @@ function getFuelSheetData(month,plate){
       .map(l=>Number(l.arrOdo));
     if(lo.length)prevOdo=Math.max(...lo);
   }
+  if(prevOdo==null){ // それも無ければ車両に登録した「開始時の走行距離」（納車時など）
+    const vv=cache.vehicles.find(x=>x.plate===plate);
+    if(vv&&vv.startOdo!=null)prevOdo=Number(vv.startOdo);
+  }
   const startOdo=prevOdo;
-  const rows=all.filter(f=>f.date.startsWith(month)).map(f=>{
+  // 前回の燃費（前月の最後の給油分）。2倍以上の判定に使う
+  let prevEff=null;
+  {let po=null;for(const f of all){if(f.date>=start)break;const o=f.odo?Number(f.odo):null;if(o!=null){if(po!=null&&o>po&&f.liters>0)prevEff=(o-po)/f.liters;po=o;}}}
+  // 前回と同じメーター値の記録:
+  //   給油量も同じ → 重複登録の可能性（総給油量に入れない）
+  //   給油量が違う → 2回に分けた給油。前の給油と合算して燃費を出す
+  let prevLit=before.length&&before[before.length-1].liters!=null?Number(before[before.length-1].liters):null,last=null;
+  const isEffWarn=(eff,pe)=>eff!=null&&(eff>FUEL_EFF_MAX||(pe!=null&&eff>=pe*2));
+  const rows=[];
+  for(const f of all){
+    if(f.date<start)continue;
+    if(!f.date.startsWith(month))break;
     const odo=f.odo?Number(f.odo):null;
     const lit=f.liters!=null?Number(f.liters):null;
+    const same=odo!=null&&prevOdo!=null&&odo===prevOdo;
+    const dup=same&&lit!=null&&lit===prevLit;
+    const split=same&&!dup;
     const dist=(odo!=null&&prevOdo!=null&&odo>prevOdo)?odo-prevOdo:null;
-    const eff=(dist!=null&&lit>0)?dist/lit:null;
+    const r={date:f.date,odo,dist,lit,fl:dist!=null?(lit||0):0,eff:null,pe:prevEff,dup,split,warn:false,driver:f.driver||''};
+    if(dist!=null&&lit>0){r.eff=dist/lit;r.warn=isEffWarn(r.eff,prevEff);prevEff=r.eff;}
+    if(split&&last&&last.dist!=null&&lit>0){ // 前の行（同じ月）に合算
+      last.fl+=lit;last.eff=last.fl>0?last.dist/last.fl:null;last.warn=isEffWarn(last.eff,last.pe);prevEff=last.eff;
+    }
+    rows.push(r);last=r;
     if(odo!=null)prevOdo=odo;
-    return {date:f.date,odo,dist,lit,eff,driver:f.driver||''};
-  });
+    if(lit!=null)prevLit=lit;
+  }
   const lastOdo=rows.filter(r=>r.odo!=null).map(r=>r.odo).pop()??null;
   const tDist=rows.reduce((s,r)=>s+(r.dist||0),0);
-  const tLit=rows.reduce((s,r)=>s+(r.lit||0),0);
-  const effLit=rows.filter(r=>r.dist!=null).reduce((s,r)=>s+(r.lit||0),0);
+  const tLit=rows.reduce((s,r)=>s+(r.dup?0:(r.lit||0)),0); // 重複の可能性がある行は当月総給油量に入れない
+  const effLit=rows.filter(r=>r.dist!=null).reduce((s,r)=>s+r.fl,0);
   const avg=effLit>0?tDist/effLit:null;
   const v=cache.vehicles.find(x=>x.plate===plate);
   const manager=(v&&v.driver)||rows.map(r=>r.driver).find(Boolean)||'';
@@ -2281,8 +2340,8 @@ function buildFuelSheetPage(month,d){
       <td class="b v">${n(r.odo)}</td><td class="b u">km</td>
       <td class="v">${n(r.dist)}</td><td class="u">km</td>
       <td class="b v">${f1(r.lit)}</td><td class="b u">ℓ</td>
-      <td class="v">${f1(r.eff)}</td><td class="u">km/ℓ</td>
-      <td class="b"></td></tr>`);
+      <td class="v${r.warn?' w':''}">${f1(r.eff)}</td><td class="u">km/ℓ</td>
+      <td class="b rm">${r.dup?'<span class="w">重複の可能性（総給油量に含めず）</span>':r.split?'分けて給油（前の行と合算）':r.warn?'<span class="w">要確認：給油の入力漏れ・入力ミス？</span>':''}</td></tr>`);
   }
   return `<div class="page">
     <div class="top">
@@ -2339,6 +2398,8 @@ function printFuelSheet(){
     table.sh td.u{font-size:11px;vertical-align:bottom;text-align:left;padding-bottom:1mm}
     table.sh td:first-child{font-size:13px}
     table.sh td.b{background:#ddebf7}
+    table.sh td.rm{font-size:11px;text-align:left;padding:0 2mm}
+    .w{color:#dc2626;font-weight:bold}
     table.sh tr.tl td{height:9mm;font-size:13px;background:#fff}
     table.sh tr.tv td{height:14mm;background:#fff}
     @page{size:A4 landscape;margin:6mm}
@@ -2371,21 +2432,27 @@ function getFuelStatsData(ki){
     const vals=months.map(mo=>{
       if(mo.key>thisMonth)return {future:true,val:null};
       const d=getFuelSheetData(mo.key,p);
-      return {future:mo.key===thisMonth&&d.avg==null,val:d.avg}; // 当月で未給油は空欄
+      return {future:mo.key===thisMonth&&d.avg==null,val:d.avg,dist:d.tDist,lit:d.rows.filter(r=>r.dist!=null).reduce((s,r)=>s+r.fl,0),warn:d.rows.some(r=>r.warn)}; // 当月で未給油は空欄
     });
+    // 前月の2倍以上・30km/ℓ超の月、または月の中に要確認の給油がある月は赤字
+    vals.forEach((x,i)=>{if(x.val==null)return;const pv=vals.slice(0,i).reverse().find(y=>y.val!=null);x.warn=x.warn||x.val>FUEL_EFF_MAX||(pv&&x.val>=pv.val*2);});
+    const sd=vals.reduce((s,x)=>s+(x.dist||0),0),sl=vals.reduce((s,x)=>s+(x.lit||0),0);
     const ok=vals.filter(x=>x.val!=null).map(x=>x.val);
-    return {plate:p,label:(v&&v.driver)||p,name:v?v.name:'',vals,avg:ok.length?ok.reduce((s,x)=>s+x,0)/ok.length:null};
+    return {plate:p,label:(v&&v.driver)||p,name:v?v.name:'',vals,avg:ok.length?ok.reduce((s,x)=>s+x,0)/ok.length:null,
+      wDist:sd,wLit:sl,wAvg:sl>0?sd/sl:null};
   });
+  const tD=cols.reduce((s,c)=>s+c.wDist,0),tL=cols.reduce((s,c)=>s+c.wLit,0);
   const rowAvg=months.map((_,i)=>{const a=cols.map(c=>c.vals[i].val).filter(x=>x!=null);return a.length?a.reduce((s,x)=>s+x,0)/a.length:null;});
   const okRows=rowAvg.filter(x=>x!=null);
   const grand=okRows.length?okRows.reduce((s,x)=>s+x,0)/okRows.length:null;
   const wareki=(y,m)=>`令和${y-2018}年${m}月`;
-  return {ki,months,cols,rowAvg,grand,range:`${wareki(months[0].y,months[0].m)}～${wareki(months[11].y,months[11].m)}`};
+  return {ki,months,cols,rowAvg,grand,wGrand:tL>0?tD/tL:null,range:`${wareki(months[0].y,months[0].m)}～${wareki(months[11].y,months[11].m)}`};
 }
 function buildFuelStatsPage(d){
   const f1=x=>x!=null?x.toFixed(1):'';
   const f2=x=>x!=null?x.toFixed(2):'';
-  const cell=c=>c.future?'':(c.val!=null?f1(c.val):'−');
+  const cell=c=>c.future?'':(c.val!=null?(c.warn?`<span class="w">${f1(c.val)}</span>`:f1(c.val)):'−');
+  const plNo=p=>(String(p).match(/\d{1,4}-\d{2}$/)||[p])[0]; // 例: 神戸583つ37-57 → 37-57
   const rows=d.months.map((mo,i)=>`<tr class="${i%2?'z':''}">
       <td class="mo">${mo.m}月</td><td class="av">${f2(d.rowAvg[i])}</td><td class="u">km/ℓ</td>
       ${d.cols.map(c=>`<td class="n">${cell(c.vals[i])}</td>`).join('')}<td></td></tr>`).join('');
@@ -2396,13 +2463,18 @@ function buildFuelStatsPage(d){
       <colgroup><col style="width:3.5%"><col style="width:6.5%"><col style="width:3%">${d.cols.map(()=>'<col>').join('')||'<col>'}<col style="width:8%"></colgroup>
       <thead>
         <tr><th rowspan="2" class="mo">月</th><th rowspan="2" colspan="2">平均値</th><th colspan="${d.cols.length||1}">車両別燃費</th><th rowspan="2" class="rm">備考欄</th></tr>
-        <tr>${d.cols.map(c=>`<th class="vn">${esc(c.label)}${c.name?`<small>${esc(c.name)}</small>`:''}</th>`).join('')||'<th></th>'}</tr>
+        <tr>${d.cols.map(c=>`<th class="vn">${esc(c.label)}${c.name?`<small>${esc(c.name)}</small>`:''}<small>${esc(plNo(c.plate))}</small></th>`).join('')||'<th></th>'}</tr>
       </thead>
       <tbody>${rows}
         <tr class="tt"><td></td><td class="gd">${f2(d.grand)}</td><td></td>${d.cols.map(c=>`<td class="ca">${f1(c.avg)}</td>`).join('')}<td></td></tr>
+        <tr class="wt"><td class="mo">参考</td><td class="wg">${f2(d.wGrand)}</td><td></td>${d.cols.map(c=>`<td>${f1(c.wAvg)}</td>`).join('')}<td class="wl">加重平均</td></tr>
       </tbody>
     </table>
-    <div class="nt">※単位はkm/ℓとする<br>※トラックは燃費の統計からは対象外とする<br>※−は給油記録なし　／　出力日: ${todayStr()}</div>
+    <div class="fm">【算出方法】満タン法。給油ごとの燃費 ＝ 前回給油からの走行距離（給油時メーターの差）÷ 給油量<br>
+      ・各月の車両別燃費 ＝ その月の総走行距離 ÷ その月の総給油量（車両別燃費管理表の「当月平均燃費」）<br>
+      ・平均値（各月）＝ その月に値のある車両の単純平均　／　最下段（車両別）＝ 各月の値の単純平均　／　期末総合（右下の青字）＝ 各月の平均値の12か月単純平均<br>
+      ・参考（加重平均）＝ 期間の総走行距離 ÷ 総給油量（車両別・全車両）</div>
+    <div class="nt">※単位はkm/ℓとする<br>※トラックは燃費の統計からは対象外とする<br>※−は給油記録なし　／　<span class="w">赤字</span>は要確認（30km/ℓ超・前月の2倍以上・給油の入力漏れの可能性）<br>出力日: ${todayStr()}</div>
   </div>`;
 }
 function printFuelStats(){
@@ -2436,7 +2508,12 @@ const FUEL_STATS_CSS=`
     table.st tr.z td{background:#f2f2f2}
     table.st tr.tt td{border-top:1px solid #555;height:12mm;color:#22a05a}
     table.st tr.tt td.gd{color:#4472c4;font-size:22px;text-align:center;padding:0}
-    .nt{text-align:right;font-size:11px;margin-top:3mm;line-height:1.6}
+    .nt{text-align:right;font-size:11px;margin-top:2mm;line-height:1.6}
+    .fm{font-size:10.5px;margin-top:3mm;line-height:1.6;border:1px solid #999;padding:2mm 3mm}
+    .w{color:#dc2626;font-weight:bold}
+    table.st tr.wt td{height:8mm;font-size:12px;color:#555;border-top:1px dashed #999}
+    table.st tr.wt td.wg{text-align:center;padding:0;font-size:13px}
+    table.st tr.wt td.wl{font-size:10px;text-align:center;padding:0}
     @page{size:A4 landscape;margin:6mm}
     @media print{.noprint{display:none}body{padding:0}}
     *{-webkit-print-color-adjust:exact;print-color-adjust:exact}`;
@@ -3117,7 +3194,9 @@ async function saveFuelEdit(){
     odo:parseFloat(document.getElementById('edit-fuel-odo').value)||null,
   };
   if(!patch.date||!patch.vehicle){showToast('日付と車両は必須です','error');return;}
-  if(saveFuelEdit.busy)return; // 連打で写真が二重登録されないように
+  if(saveFuelEdit.busy)return;
+  const chk=fuelCheckMsg(patch,id);
+  if(chk&&!confirm(chk))return; // 連打で写真が二重登録されないように
   saveFuelEdit.busy=true;
   showLoading();
   try{
@@ -3145,6 +3224,7 @@ function editVehicle(id){
   document.getElementById('edit-v-driver').value=v.driver||'';
   document.getElementById('edit-v-dept').value=v.dept||'';
   document.getElementById('edit-v-target').value=v.target!=null?v.target:'';
+  document.getElementById('edit-v-startodo').value=v.startOdo!=null?v.startOdo:'';
   // 登録車両に無いナンバーの記録（以前にナンバーを変更した車両の古い記録など）を、この車両にまとめられるようにする
   const orphans=orphanPlates();
   document.getElementById('edit-v-merge').innerHTML=orphans.length?`<div class="field"><label>以前のナンバーの記録をこの車両にまとめる</label>
@@ -3184,6 +3264,8 @@ async function saveVehicleEdit(){
     dept:document.getElementById('edit-v-dept').value.trim(),
     target:parseFloat(document.getElementById('edit-v-target').value)||null,
   };
+  const so=document.getElementById('edit-v-startodo').value;
+  const newSo=so!==''&&!isNaN(parseFloat(so))?parseFloat(so):null;
   if(!patch.plate||!patch.name){showToast('ナンバーと車名は必須です','error');return;}
   const veh=cache.vehicles.find(v=>v.id===id);
   if(cache.vehicles.some(v=>v.id!==id&&v.plate===patch.plate)){showToast('そのナンバーは別の車両で登録済みです','error');return;}
@@ -3201,8 +3283,15 @@ async function saveVehicleEdit(){
     await spUpdate('vehicle',id,patch);
     Object.assign(veh,patch);
     fail=await rewritePlates(recs,from,patch.plate);
+    // 開始時の走行距離は別に保存（SharePointに列が無くても他の項目の保存は止めない）
+    let soErr='';
+    if(newSo!==(veh.startOdo??null)){
+      try{await spUpdate('vehicle',id,{startOdo:newSo});veh.startOdo=newSo;}
+      catch(e){soErr=/startOdo/.test(e.message)&&/not recognized/.test(e.message)?'SharePointの車両マスタに startOdo 列（数値）を追加してください':e.message;}
+    }
     closeModal('edit-vehicle');render();
-    if(fail)showToast(`保存しましたが、記録${fail}件のナンバーを書き換えられませんでした。もう一度編集画面から保存してください`,'error');
+    if(soErr)showToast('保存しましたが、開始時の走行距離は保存できませんでした（'+soErr+'）','error');
+    else if(fail)showToast(`保存しましたが、記録${fail}件のナンバーを書き換えられませんでした。もう一度編集画面から保存してください`,'error');
     else showToast(recs.length?`変更を保存しました（記録 ${recs.length}件のナンバーも更新） ✓`:'変更を保存しました ✓','success');
   }catch(e){showToast('保存失敗: '+e.message,'error');}
   finally{hideLoading();}
