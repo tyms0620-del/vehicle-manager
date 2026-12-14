@@ -13,9 +13,12 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
-<title>走行管理 v8.7</title>
+<title>走行管理 v8.8</title>
 <!-- ============================================================
-     走行管理システム  Version 8.7  (2026-12-11)
+     走行管理システム  Version 8.8  (2026-12-14)
+     変更点(v8.8):
+       - 総務のレポート画面に「登録に無いナンバーの記録」欄を追加。車両を選んで「まとめる」と記録のナンバーを書き換え、燃費統計表などで1台にまとまる
+       - ナンバー書き換え処理を共通化（車両編集とレポート画面で同じ処理）
      変更点(v8.7):
        - 車両のナンバーを変更すると、過去の走行・給油記録のナンバーも新しいナンバーに書き換え（同じ車両として扱う）
        - 車両の編集に「以前のナンバーの記録をこの車両にまとめる」欄を追加（登録に無いナンバーの記録を選んでまとめる）
@@ -393,7 +396,7 @@ datalist option{font-size:16px;}
 <div id="app" style="display:none;height:100vh;flex-direction:column;">
   <div class="app-header">
     <span class="logo">🚗</span>
-    <h1>走行管理 <span style="font-size:10px;font-weight:400;color:var(--text3);vertical-align:middle">v8.7</span></h1>
+    <h1>走行管理 <span style="font-size:10px;font-weight:400;color:var(--text3);vertical-align:middle">v8.8</span></h1>
     <span class="user" id="user-display"></span>
     <button id="install-btn-header" onclick="promptInstall()" style="display:none;padding:6px 12px;background:var(--accent);border:none;border-radius:8px;color:#fff;font-size:12px;font-weight:700;cursor:pointer;margin-right:6px;">📲 インストール</button>
     <button class="sign-out-btn" onclick="signOut()">ログアウト</button>
@@ -494,6 +497,7 @@ datalist option{font-size:16px;}
         <div id="soumu-area"></div>
       </div>
       <div id="soumu-view-report" style="display:none">
+        <div id="rep-orphans"></div>
         <div class="card">
           <div class="card-title">車両別燃費管理表（月別） <span style="font-size:11px;color:var(--text2);font-weight:400">（給油記録から作成）</span></div>
           <div style="font-size:11px;color:var(--text3);margin-bottom:10px">車両を選ばない場合は、その月に給油のある全車両を1台1枚で出力します。</div>
@@ -1577,9 +1581,53 @@ function populateDestHistory(){
 
 // レポート（燃費管理表・統計表）の選択肢を作り直す（データ読込のたびに呼ばれる）
 function populateDriverFilter(){
+  renderRepOrphans();
   populateRepMonthSelect();
   populateFuelVehicleSelect();
   populatePeriodSelect();
+}
+// 登録車両に無いナンバー（ナンバー変更前の古い記録など）は、燃費統計表などで別の列になってしまう。
+// レポート画面から、どの車両の記録かを選んでまとめられるようにする
+function renderRepOrphans(){
+  const el=document.getElementById('rep-orphans');
+  if(!el)return;
+  const orphans=orphanPlates();
+  if(!orphans.length){el.innerHTML='';return;}
+  const vs=[...cache.vehicles].sort((a,b)=>(a.driver||a.plate).localeCompare(b.driver||b.plate,'ja'));
+  const vLabel=v=>(v.driver?v.driver+'　':'')+v.plate+(v.name?'（'+v.name+'）':'');
+  el.innerHTML=`<div class="card" style="border:2px solid #f59e0b">
+    <div class="card-title">⚠ 登録に無いナンバーの記録があります</div>
+    <div style="font-size:12px;color:var(--text2);margin-bottom:10px">ナンバーを変更する前の古い記録などです。このままだとレポートで別の車両として出ます。どの車両の記録かを選んで「まとめる」を押すと、記録のナンバーをその車両のナンバーに書き換え、レポートでも1台にまとまります。</div>
+    ${orphans.map((o,i)=>{
+      const drivers=[...new Set([...cache.logs,...cache.fuels].filter(r=>!r.deleted&&r.vehicle===o.plate&&r.driver).map(r=>r.driver))];
+      const guess=vs.find(v=>v.driver&&drivers.includes(v.driver));
+      return `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--border,#e5e7eb)">
+        <div style="flex:1 1 180px;font-size:13px"><b>${esc(o.plate)}</b><div style="font-size:11px;color:var(--text3)">走行 ${o.logs}件・給油 ${o.fuels}件${drivers.length?'　運転者: '+drivers.map(esc).join('、'):''}</div></div>
+        <select id="rep-orph-sel-${i}" style="flex:2 1 200px;padding:8px;border-radius:8px;border:1px solid var(--border,#d1d5db)"><option value="">まとめる車両を選択</option>${vs.map(v=>`<option value="${esc(v.plate)}"${guess&&guess.id===v.id?' selected':''}>${esc(vLabel(v))}</option>`).join('')}</select>
+        <button class="submit-btn" style="width:auto;margin:0;padding:9px 16px" onclick="mergeOrphanFromReport(${i})">まとめる</button>
+      </div>`;}).join('')}
+  </div>`;
+  el.dataset.plates=JSON.stringify(orphans.map(o=>o.plate));
+}
+async function mergeOrphanFromReport(i){
+  if(mergeOrphanFromReport.busy)return;
+  const el=document.getElementById('rep-orphans');
+  const plate=JSON.parse(el.dataset.plates||'[]')[i];
+  const to=document.getElementById('rep-orph-sel-'+i)?.value;
+  if(!plate)return;
+  if(!to){showToast('まとめる車両を選んでください','error');return;}
+  const from=new Set([plate]);
+  const recs=plateRecords(from);
+  const v=cache.vehicles.find(x=>x.plate===to);
+  if(!confirm(`「${plate}」の記録 ${recs.length}件を、${v&&v.driver?v.driver+' の ':''}「${to}」の記録にまとめます。\nよろしいですか？`))return;
+  mergeOrphanFromReport.busy=true;
+  showLoading();
+  try{
+    const fail=await rewritePlates(recs,from,to);
+    render();
+    if(fail)showToast(`${fail}件を書き換えられませんでした。もう一度「まとめる」を押してください`,'error');
+    else showToast(`${recs.length}件を「${to}」にまとめました ✓`,'success');
+  }finally{mergeOrphanFromReport.busy=false;hideLoading();}
 }
 // 燃費管理表の年・月（PCでも選びやすいよう、カレンダー入力ではなくプルダウン）
 function populateRepMonthSelect(){
@@ -3104,6 +3152,20 @@ function editVehicle(id){
     ${orphans.map(o=>`<label style="display:flex;align-items:center;gap:8px;font-size:13px;padding:4px 0;cursor:pointer"><input type="checkbox" class="edit-v-merge-cb" value="${esc(o.plate)}" style="width:18px;height:18px"> ${esc(o.plate)} <span style="color:var(--text3);font-size:11px">（走行 ${o.logs}件・給油 ${o.fuels}件）</span></label>`).join('')}</div>`:'';
   document.getElementById('modal-edit-vehicle').classList.add('open');
 }
+// 指定したナンバーの走行・給油記録
+function plateRecords(from){
+  return [...cache.logs.map(r=>['log',r]),...cache.fuels.map(r=>['fuel',r])].filter(([,r])=>from.has(r.vehicle));
+}
+// 記録のナンバーを書き換える。戻り値は失敗件数
+async function rewritePlates(recs,from,toPlate){
+  let fail=0;
+  for(const [k,r] of recs){
+    try{await spUpdate(k,r.id,{vehicle:toPlate});r.vehicle=toPlate;}
+    catch(e){console.error('plate update error:',e);fail++;}
+  }
+  if(from.has(getSaved('lastVehicle')))setSaved('lastVehicle',toPlate);
+  return fail;
+}
 // 登録車両に無いナンバーで残っている記録の一覧
 function orphanPlates(){
   const reg=new Set(cache.vehicles.map(v=>v.plate));
@@ -3129,7 +3191,7 @@ async function saveVehicleEdit(){
   const from=new Set([...document.querySelectorAll('.edit-v-merge-cb:checked')].map(c=>c.value));
   if(veh&&veh.plate&&veh.plate!==patch.plate)from.add(veh.plate);
   from.delete(patch.plate);
-  const recs=[...cache.logs.map(r=>['log',r]),...cache.fuels.map(r=>['fuel',r])].filter(([,r])=>from.has(r.vehicle));
+  const recs=plateRecords(from);
   if(recs.length&&!confirm(`走行・給油の記録 ${recs.length}件のナンバーを「${patch.plate}」に書き換えます。
 （${[...from].join('、')} → ${patch.plate}）
 よろしいですか？`))return;
@@ -3138,11 +3200,7 @@ async function saveVehicleEdit(){
   try{
     await spUpdate('vehicle',id,patch);
     Object.assign(veh,patch);
-    for(const [k,r] of recs){
-      try{await spUpdate(k,r.id,{vehicle:patch.plate});r.vehicle=patch.plate;}
-      catch(e){console.error('plate update error:',e);fail++;}
-    }
-    if(from.has(getSaved('lastVehicle')))setSaved('lastVehicle',patch.plate);
+    fail=await rewritePlates(recs,from,patch.plate);
     closeModal('edit-vehicle');render();
     if(fail)showToast(`保存しましたが、記録${fail}件のナンバーを書き換えられませんでした。もう一度編集画面から保存してください`,'error');
     else showToast(recs.length?`変更を保存しました（記録 ${recs.length}件のナンバーも更新） ✓`:'変更を保存しました ✓','success');
