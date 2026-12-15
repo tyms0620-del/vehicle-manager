@@ -13,9 +13,12 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
-<title>走行管理 v8.9</title>
+<title>走行管理 v8.10</title>
 <!-- ============================================================
-     走行管理システム  Version 8.9  (2026-12-14)
+     走行管理システム  Version 8.10  (2026-12-15)
+     変更点(v8.10):
+       - レポートに「個人別燃費表」を追加（車両管理者の担当車両の燃費管理表を、期の11月から今月まで1か月1ページで出力）
+       - レポートの月別・個人別・期別を折りたたみ式に（開閉の状態を覚える）
      変更点(v8.9):
        - 車両に「開始時の走行距離」を追加（給油・走行記録が無い月の前の最終走行距離として使う）。要: 車両マスタに startOdo 列（数値）
        - 給油の登録・編集時に、同じ日・同じメーター値/給油量の記録があれば二重登録の確認、燃費が30km/ℓ超・前回の2倍以上なら入力漏れの確認
@@ -219,6 +222,11 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:-apple-
 /* ====== CARDS ====== */
 .card{background:var(--white);border-radius:var(--radius);padding:16px;margin-bottom:12px;box-shadow:var(--shadow);}
 .card-title{font-size:12px;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:.8px;margin-bottom:12px;}
+details.rep-sec>summary{list-style:none;cursor:pointer;margin-bottom:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:14px;color:var(--text)}
+details.rep-sec>summary::-webkit-details-marker{display:none}
+details.rep-sec>summary::after{content:'▼ 開く';margin-left:auto;font-size:11px;font-weight:600;color:var(--accent)}
+details.rep-sec[open]>summary::after{content:'▲ 閉じる'}
+details.rep-sec[open]>summary{margin-bottom:12px}
 
 /* stats */
 .stats-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:12px;}
@@ -401,7 +409,7 @@ datalist option{font-size:16px;}
 <div id="app" style="display:none;height:100vh;flex-direction:column;">
   <div class="app-header">
     <span class="logo">🚗</span>
-    <h1>走行管理 <span style="font-size:10px;font-weight:400;color:var(--text3);vertical-align:middle">v8.9</span></h1>
+    <h1>走行管理 <span style="font-size:10px;font-weight:400;color:var(--text3);vertical-align:middle">v8.10</span></h1>
     <span class="user" id="user-display"></span>
     <button id="install-btn-header" onclick="promptInstall()" style="display:none;padding:6px 12px;background:var(--accent);border:none;border-radius:8px;color:#fff;font-size:12px;font-weight:700;cursor:pointer;margin-right:6px;">📲 インストール</button>
     <button class="sign-out-btn" onclick="signOut()">ログアウト</button>
@@ -503,8 +511,8 @@ datalist option{font-size:16px;}
       </div>
       <div id="soumu-view-report" style="display:none">
         <div id="rep-orphans"></div>
-        <div class="card">
-          <div class="card-title">車両別燃費管理表（月別） <span style="font-size:11px;color:var(--text2);font-weight:400">（給油記録から作成）</span></div>
+        <details class="card rep-sec" id="rep-sec-month" ontoggle="repSecToggle(this)">
+          <summary class="card-title">📅 月別：車両別燃費管理表 <span style="font-size:11px;color:var(--text2);font-weight:400;text-transform:none;letter-spacing:0">（給油記録から作成・1台1枚）</span></summary>
           <div style="font-size:11px;color:var(--text3);margin-bottom:10px">車両を選ばない場合は、その月に給油のある全車両を1台1枚で出力します。</div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
             <div class="field" style="flex:1;margin:0;min-width:120px"><label style="font-size:11px">年</label><select id="rep-fuel-y"></select></div>
@@ -516,9 +524,18 @@ datalist option{font-size:16px;}
             </div>
             <button class="submit-btn" style="width:auto;padding:13px 18px;margin:0;align-self:flex-end;background:#dc2626" onclick="printFuelSheet()">🖨 燃費管理表 印刷 / PDF</button>
           </div>
-        </div>
-        <div class="card">
-          <div class="card-title">燃費統計表（期別・全車両） <span style="font-size:11px;color:var(--text2);font-weight:400">（11月〜翌10月）</span></div>
+        </details>
+        <details class="card rep-sec" id="rep-sec-person" ontoggle="repSecToggle(this)">
+          <summary class="card-title">👤 個人別：個人別燃費表 <span style="font-size:11px;color:var(--text2);font-weight:400;text-transform:none;letter-spacing:0">（期別・1か月1ページ）</span></summary>
+          <div style="font-size:11px;color:var(--text3);margin-bottom:10px">車両管理者の担当車両の燃費管理表（月別と同じ内容）を、期の11月から今月まで1か月1ページで出します。担当の車両が複数あれば車両ごとに出します。</div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <div class="field" style="flex:1;margin:0;min-width:160px"><label style="font-size:11px">期</label><select id="rep-person-period"></select></div>
+            <div class="field" style="flex:1;margin:0;min-width:140px"><label style="font-size:11px">車両管理者</label><select id="rep-person"><option value="">全員</option></select></div>
+            <button class="submit-btn" style="width:auto;padding:13px 18px;margin:0;align-self:flex-end;background:#dc2626" onclick="printPersonFuel()">🖨 個人別燃費表 印刷 / PDF</button>
+          </div>
+        </details>
+        <details class="card rep-sec" id="rep-sec-period" ontoggle="repSecToggle(this)">
+          <summary class="card-title">📊 期別：燃費統計表 <span style="font-size:11px;color:var(--text2);font-weight:400;text-transform:none;letter-spacing:0">（全車両・11月〜翌10月）</span></summary>
           <div style="font-size:11px;color:var(--text3);margin-bottom:10px">期は今日の日付から自動で選ばれます（10月決算）。車名に「トラック」を含む車両は統計の対象外です。</div>
           <div style="display:flex;gap:10px;flex-wrap:wrap">
             <div class="field" style="flex:1;margin:0;min-width:160px"><label style="font-size:11px">期</label>
@@ -526,7 +543,7 @@ datalist option{font-size:16px;}
             </div>
             <button class="submit-btn" style="width:auto;padding:13px 18px;margin:0;align-self:flex-end;background:#dc2626" onclick="printFuelStats()">🖨 燃費統計表 印刷 / PDF</button>
           </div>
-        </div>
+        </details>
         <div class="card">
           <div class="card-title">アルコールチェック記録簿 <span style="font-size:11px;color:var(--text2);font-weight:400">（全員・日付順）</span></div>
           <div style="font-size:11px;color:var(--text3);margin-bottom:10px">乗車前・乗車後のアルコールチェックを、法令で記録が必要な項目の順に一覧・出力します。記入漏れは赤で表示します。</div>
@@ -1594,6 +1611,7 @@ function populateDriverFilter(){
   populateRepMonthSelect();
   populateFuelVehicleSelect();
   populatePeriodSelect();
+  if(!populateDriverFilter.secRestored){restoreRepSecs();populateDriverFilter.secRestored=true;}
 }
 // 登録車両に無いナンバー（ナンバー変更前の古い記録など）は、燃費統計表などで別の列になってしまう。
 // レポート画面から、どの車両の記録かを選んでまとめられるようにする
@@ -1671,8 +1689,27 @@ function getRepMonth(kind){
 // 期（10月決算）: 11月〜翌10月。56期=2024.11〜2025.10 → 期 = 決算年 − 1969
 const KI_OFFSET=1969;
 function kiOfDate(ds){const y=Number(ds.slice(0,4)),m=Number(ds.slice(5,7));return (m>=11?y+1:y)-KI_OFFSET;}
+// 折りたたみの開閉を覚えておく
+function repSecToggle(el){try{localStorage.setItem(el.id,el.open?'1':'0');}catch(e){}}
+function restoreRepSecs(){
+  document.querySelectorAll('details.rep-sec').forEach(el=>{try{if(localStorage.getItem(el.id)==='1')el.open=true;}catch(e){}});
+}
 function populatePeriodSelect(){
-  const sel=document.getElementById('rep-period');
+  ['rep-period','rep-person-period'].forEach(fillPeriodSelect);
+  populatePersonSelect();
+}
+// 個人別燃費表の車両管理者（車両マスタの運転者）
+function personPlates(name){return cache.vehicles.filter(v=>(v.driver||'').trim()===name&&!/トラック/.test(v.name||'')).map(v=>v.plate);}
+function populatePersonSelect(){
+  const sel=document.getElementById('rep-person');
+  if(!sel)return;
+  const cur=sel.value;
+  const names=[...new Set(cache.vehicles.filter(v=>!/トラック/.test(v.name||'')).map(v=>(v.driver||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ja'));
+  sel.innerHTML='<option value="">全員</option>'+names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  if(cur&&names.includes(cur))sel.value=cur;
+}
+function fillPeriodSelect(id){
+  const sel=document.getElementById(id);
   if(!sel)return;
   const cur=sel.value;
   const nowKi=kiOfDate(todayStr());
@@ -2365,17 +2402,7 @@ function buildFuelSheetPage(month,d){
     </table>
   </div>`;
 }
-function printFuelSheet(){
-  const month=getRepMonth();
-  if(!month){showToast('年と月を選んでください','error');return;}
-  const sel=document.getElementById('rep-fuel-vehicle')?.value||'';
-  const plates=sel?[sel]:[...new Set(cache.fuels.filter(f=>!f.deleted&&f.date&&f.date.startsWith(month)).map(f=>f.vehicle).filter(Boolean))].sort();
-  if(plates.length===0){showToast(month+' の給油記録がありません','error');return;}
-  const pages=plates.map(p=>buildFuelSheetPage(month,getFuelSheetData(month,p))).join('');
-  const win=window.open('','_blank');
-  if(!win){showToast('ポップアップを許可してください','error');return;}
-  win.document.write(`<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><title>車両別燃費管理表 ${esc(month)}</title>
-  <style>
+const FUEL_SHEET_CSS=`
     *{box-sizing:border-box;margin:0;padding:0}
     body{font-family:'MS Mincho','Yu Mincho','Hiragino Mincho ProN','Noto Serif JP',serif;color:#111;padding:6mm}
     .page{width:100%;page-break-after:always;padding-top:8mm}
@@ -2404,8 +2431,18 @@ function printFuelSheet(){
     table.sh tr.tv td{height:14mm;background:#fff}
     @page{size:A4 landscape;margin:6mm}
     @media print{.noprint{display:none}body{padding:0}}
-    *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  </style></head><body>
+    *{-webkit-print-color-adjust:exact;print-color-adjust:exact}`;
+function printFuelSheet(){
+  const month=getRepMonth();
+  if(!month){showToast('年と月を選んでください','error');return;}
+  const sel=document.getElementById('rep-fuel-vehicle')?.value||'';
+  const plates=sel?[sel]:[...new Set(cache.fuels.filter(f=>!f.deleted&&f.date&&f.date.startsWith(month)).map(f=>f.vehicle).filter(Boolean))].sort();
+  if(plates.length===0){showToast(month+' の給油記録がありません','error');return;}
+  const pages=plates.map(p=>buildFuelSheetPage(month,getFuelSheetData(month,p))).join('');
+  const win=window.open('','_blank');
+  if(!win){showToast('ポップアップを許可してください','error');return;}
+  win.document.write(`<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><title>車両別燃費管理表 ${esc(month)}</title>
+  <style>${FUEL_SHEET_CSS}</style></head><body>
   ${pages}
   <div class="noprint" style="text-align:center;margin-top:14px"><button onclick="window.print()" style="padding:10px 20px;font-size:14px;background:#2563c8;color:#fff;border:none;border-radius:8px;cursor:pointer;font-family:sans-serif">🖨 印刷 / PDFで保存</button></div>
   <script>setTimeout(()=>window.print(),600);<\/script>
@@ -2491,6 +2528,36 @@ function printFuelStats(){
   </body></html>`);
   win.document.close();
 }
+// ===================================================
+// 個人別燃費表: 車両管理者の担当車両の「車両別燃費管理表」を、期の各月1ページずつ出す
+// ===================================================
+function periodMonths(ki){
+  const fy=ki+KI_OFFSET,out=[];
+  for(let i=0;i<12;i++){const m=((10+i)%12)+1;const y=m>=11?fy-1:fy;out.push(y+'-'+pad(m));}
+  return out;
+}
+function printPersonFuel(){
+  const ki=Number(document.getElementById('rep-person-period')?.value||kiOfDate(todayStr()));
+  const sel=document.getElementById('rep-person')?.value||'';
+  const names=sel?[sel]:[...document.querySelectorAll('#rep-person option')].map(o=>o.value).filter(Boolean);
+  if(names.length===0){showToast('車両管理者が登録された車両がありません','error');return;}
+  const thisMonth=todayStr().slice(0,7);
+  const months=periodMonths(ki).filter(m=>m<=thisMonth); // 先の月は出さない
+  const pages=[];
+  const used=pl=>cache.fuels.some(f=>!f.deleted&&f.vehicle===pl&&f.date&&months.includes(f.date.slice(0,7))); // 期に給油が無い車両は出さない
+  names.forEach(n=>personPlates(n).filter(used).forEach(pl=>months.forEach(m=>pages.push(buildFuelSheetPage(m,getFuelSheetData(m,pl))))));
+  if(pages.length===0){showToast('出力する月・車両がありません','error');return;}
+  const win=window.open('','_blank');
+  if(!win){showToast('ポップアップを許可してください','error');return;}
+  win.document.write(`<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><title>${ki}期 個人別燃費表${sel?' '+esc(sel):''}</title>
+  <style>${FUEL_SHEET_CSS}</style></head><body>
+  ${pages.join('')}
+  <div class="noprint" style="text-align:center;margin-top:14px"><button onclick="window.print()" style="padding:10px 20px;font-size:14px;background:#2563c8;color:#fff;border:none;border-radius:8px;cursor:pointer;font-family:sans-serif">🖨 印刷 / PDFで保存</button></div>
+  <script>setTimeout(()=>window.print(),600);<\/script>
+  </body></html>`);
+  win.document.close();
+}
+
 const FUEL_STATS_CSS=`
     *{box-sizing:border-box;margin:0;padding:0}
     body{font-family:'MS Mincho','Yu Mincho','Hiragino Mincho ProN','Noto Serif JP',serif;color:#111;padding:6mm}
