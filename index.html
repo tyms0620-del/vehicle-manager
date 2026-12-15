@@ -13,9 +13,11 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
-<title>走行管理 v8.10</title>
+<title>走行管理 v8.11</title>
 <!-- ============================================================
-     走行管理システム  Version 8.10  (2026-12-15)
+     走行管理システム  Version 8.11  (2026-12-15)
+     変更点(v8.11):
+       - 燃費統計表をA4横1ページに収まるように（行の高さを詰め、算出方法と注記を横並びに）
      変更点(v8.10):
        - レポートに「個人別燃費表」を追加（車両管理者の担当車両の燃費管理表を、期の11月から今月まで1か月1ページで出力）
        - レポートの月別・個人別・期別を折りたたみ式に（開閉の状態を覚える）
@@ -409,7 +411,7 @@ datalist option{font-size:16px;}
 <div id="app" style="display:none;height:100vh;flex-direction:column;">
   <div class="app-header">
     <span class="logo">🚗</span>
-    <h1>走行管理 <span style="font-size:10px;font-weight:400;color:var(--text3);vertical-align:middle">v8.10</span></h1>
+    <h1>走行管理 <span style="font-size:10px;font-weight:400;color:var(--text3);vertical-align:middle">v8.11</span></h1>
     <span class="user" id="user-display"></span>
     <button id="install-btn-header" onclick="promptInstall()" style="display:none;padding:6px 12px;background:var(--accent);border:none;border-radius:8px;color:#fff;font-size:12px;font-weight:700;cursor:pointer;margin-right:6px;">📲 インストール</button>
     <button class="sign-out-btn" onclick="signOut()">ログアウト</button>
@@ -2507,11 +2509,11 @@ function buildFuelStatsPage(d){
         <tr class="wt"><td class="mo">参考</td><td class="wg">${f2(d.wGrand)}</td><td></td>${d.cols.map(c=>`<td>${f1(c.wAvg)}</td>`).join('')}<td class="wl">加重平均</td></tr>
       </tbody>
     </table>
-    <div class="fm">【算出方法】満タン法。給油ごとの燃費 ＝ 前回給油からの走行距離（給油時メーターの差）÷ 給油量<br>
+    <div class="ft"><div class="fm">【算出方法】満タン法。給油ごとの燃費 ＝ 前回給油からの走行距離（給油時メーターの差）÷ 給油量<br>
       ・各月の車両別燃費 ＝ その月の総走行距離 ÷ その月の総給油量（車両別燃費管理表の「当月平均燃費」）<br>
       ・平均値（各月）＝ その月に値のある車両の単純平均　／　最下段（車両別）＝ 各月の値の単純平均　／　期末総合（右下の青字）＝ 各月の平均値の12か月単純平均<br>
       ・参考（加重平均）＝ 期間の総走行距離 ÷ 総給油量（車両別・全車両）</div>
-    <div class="nt">※単位はkm/ℓとする<br>※トラックは燃費の統計からは対象外とする<br>※−は給油記録なし　／　<span class="w">赤字</span>は要確認（30km/ℓ超・前月の2倍以上・給油の入力漏れの可能性）<br>出力日: ${todayStr()}</div>
+    <div class="nt">※単位はkm/ℓとする<br>※トラックは燃費の統計からは対象外とする<br>※−は給油記録なし　／　<span class="w">赤字</span>は要確認（30km/ℓ超・前月の2倍以上・給油の入力漏れの可能性）<br>出力日: ${todayStr()}</div></div>
   </div>`;
 }
 function printFuelStats(){
@@ -2562,23 +2564,25 @@ const FUEL_STATS_CSS=`
     *{box-sizing:border-box;margin:0;padding:0}
     body{font-family:'MS Mincho','Yu Mincho','Hiragino Mincho ProN','Noto Serif JP',serif;color:#111;padding:6mm}
     .page{padding-top:4mm}
-    h1{text-align:center;font-weight:normal;font-size:22px;letter-spacing:.1em;margin-bottom:6mm}
+    h1{text-align:center;font-weight:normal;font-size:20px;letter-spacing:.1em;margin-bottom:2mm}
     .rng{display:inline-block;background:#bdd7ee;border:1.5px solid #111;border-bottom:none;padding:2px 12mm;font-size:13px}
     table.st{width:100%;border-collapse:collapse;border:2px solid #111;table-layout:fixed}
-    table.st th{font-weight:normal;font-size:13px;border:1px solid #555;height:7.5mm;white-space:nowrap;overflow:hidden}
+    table.st th{font-weight:normal;font-size:13px;border:1px solid #555;height:6.5mm;white-space:nowrap;overflow:hidden}
     table.st th.mo{font-size:12px}
     table.st th.vn small{display:block;font-size:8px;color:#555;line-height:1}
-    table.st td{border-left:1px solid #555;border-bottom:1px solid #bbb;height:10.5mm;text-align:right;padding-right:3mm;font-size:16px}
+    table.st td{border-left:1px solid #555;border-bottom:1px solid #bbb;height:8.6mm;text-align:right;padding-right:3mm;font-size:15px}
     table.st td.mo{font-size:11px;text-align:center;padding:0}
     table.st td.av{color:#22a05a;font-size:17px;text-align:center;padding:0;border-right:none}
     table.st td.u{font-size:9px;vertical-align:bottom;text-align:left;padding:0 0 1px 1px;border-left:none}
     table.st tr.z td{background:#f2f2f2}
-    table.st tr.tt td{border-top:1px solid #555;height:12mm;color:#22a05a}
-    table.st tr.tt td.gd{color:#4472c4;font-size:22px;text-align:center;padding:0}
-    .nt{text-align:right;font-size:11px;margin-top:2mm;line-height:1.6}
-    .fm{font-size:10.5px;margin-top:3mm;line-height:1.6;border:1px solid #999;padding:2mm 3mm}
+    table.st tr.tt td{border-top:1px solid #555;height:10mm;color:#22a05a}
+    table.st tr.tt td.gd{color:#4472c4;font-size:20px;text-align:center;padding:0}
+    .ft{display:flex;gap:4mm;align-items:flex-start;margin-top:2mm}
+    .nt{text-align:right;font-size:10px;line-height:1.5;white-space:nowrap}
+    .fm{flex:1;font-size:9.5px;line-height:1.5;border:1px solid #999;padding:1.5mm 3mm}
+    .page{page-break-inside:avoid;break-inside:avoid}
     .w{color:#dc2626;font-weight:bold}
-    table.st tr.wt td{height:8mm;font-size:12px;color:#555;border-top:1px dashed #999}
+    table.st tr.wt td{height:7mm;font-size:12px;color:#555;border-top:1px dashed #999}
     table.st tr.wt td.wg{text-align:center;padding:0;font-size:13px}
     table.st tr.wt td.wl{font-size:10px;text-align:center;padding:0}
     @page{size:A4 landscape;margin:6mm}
